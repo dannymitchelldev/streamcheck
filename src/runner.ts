@@ -9,10 +9,11 @@ const DEFAULT_TIMEOUT = 30_000;
 const MAX_TIMEOUT = 2_147_483_647;
 const DEFAULT_MAX_TOKENS = 256;
 
-export function inputFailure(message: string, source: RunSource | null = null, model: string | null = null): FailureResult {
+export function inputFailure(message: string, source: RunSource | null = null, model: string | null = null, timing = false): FailureResult {
   return {
     schemaVersion: 1, source, model, outcome: 'failed', text: '', partialOutput: false,
     firstTokenMs: null, elapsedMs: 0, httpStatus: null, finishReason: null, warnings: [],
+    ...(timing ? { timing: { textDeltaCount: 0, maxInterDeltaGapMs: null, terminalSilenceMs: null } } : {}),
     error: { kind: 'input', phase: 'setup', message },
   };
 }
@@ -47,6 +48,7 @@ function validate(options: LiveOptions): string | null {
     return 'Idle timeout must be an integer from 1 to 2147483647 milliseconds';
   }
   if (options.maxTokens !== undefined && (!Number.isSafeInteger(options.maxTokens) || options.maxTokens <= 0)) return 'Maximum tokens must be a positive safe integer';
+  if (options.timing !== undefined && typeof options.timing !== 'boolean') return 'Timing must be a boolean';
   if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) return 'Signal must be an AbortSignal';
   if (options.onText !== undefined && typeof options.onText !== 'function') return 'onText must be a synchronous function';
   return null;
@@ -58,13 +60,13 @@ type Terminal = { outcome: 'success' } | { outcome: 'cancelled'; reason: 'caller
 export async function runWithTransport(options: LiveOptions, fetcher?: Fetcher, source: RunSource = 'live'): Promise<RunResult> {
   const startedAt = performance.now();
   const model = typeof options?.model === 'string' ? options.model : null;
-  const empty = inputFailure('', source, model);
+  const includeTiming = options?.timing === true;
   if (options?.signal instanceof AbortSignal && options.signal.aborted) {
-    const { outcome: _outcome, error: _error, ...base } = empty;
+    const { outcome: _outcome, error: _error, ...base } = inputFailure('', source, model, includeTiming);
     return { ...base, outcome: 'cancelled', reason: 'caller', elapsedMs: performance.now() - startedAt };
   }
   const invalid = validate(options);
-  if (invalid) return { ...inputFailure(invalid, source, model), elapsedMs: performance.now() - startedAt };
+  if (invalid) return { ...inputFailure(invalid, source, model, includeTiming), elapsedMs: performance.now() - startedAt };
 
   const abort = new AbortController();
   let reader: ReadableStreamDefaultReader<ChatStreamChunk> | undefined;
@@ -73,6 +75,9 @@ export async function runWithTransport(options: LiveOptions, fetcher?: Fetcher, 
   let finishedAt = startedAt;
   let text = '';
   let firstTokenMs: number | null = null;
+  let textDeltaCount = 0;
+  let lastDeltaAt: number | null = null;
+  let maxInterDeltaGapMs: number | null = null;
   let httpStatus: number | null = null;
   let finishReason: string | null = null;
   let normalReason: string | null = null;
@@ -80,6 +85,14 @@ export async function runWithTransport(options: LiveOptions, fetcher?: Fetcher, 
   const warnings: WarningCode[] = [];
   const completion = new SseCompletionObserver();
 
+  const recordDeltaTime = () => {
+    const observedAt = performance.now();
+    firstTokenMs ??= observedAt - startedAt;
+    if (!includeTiming) return;
+    textDeltaCount++;
+    if (lastDeltaAt !== null) maxInterDeltaGapMs = Math.max(maxInterDeltaGapMs ?? 0, observedAt - lastDeltaAt);
+    lastDeltaAt = observedAt;
+  };
   const cancelReader = () => {
     if (reader && !cancelling) cancelling = reader.cancel().catch(() => { /* preserve the accepted outcome */ });
   };
@@ -149,7 +162,7 @@ export async function runWithTransport(options: LiveOptions, fetcher?: Fetcher, 
           if (finishReason === null && observedReason) finishReason = observedReason;
           const delta = selected?.delta.content;
           if (typeof delta === 'string' && delta.length > 0) {
-            if (firstTokenMs === null) firstTokenMs = performance.now() - startedAt;
+            if (includeTiming || firstTokenMs === null) recordDeltaTime();
             text += delta;
             if (idleTimeoutMs !== undefined) {
               clearTimeout(idleTimer);
@@ -216,6 +229,10 @@ export async function runWithTransport(options: LiveOptions, fetcher?: Fetcher, 
     schemaVersion: 1, source, model, text,
     partialOutput: text.length > 0 && accepted.outcome !== 'success',
     firstTokenMs, elapsedMs: Math.max(0, finishedAt - startedAt), httpStatus, finishReason, warnings,
+    ...(includeTiming ? { timing: {
+      textDeltaCount, maxInterDeltaGapMs,
+      terminalSilenceMs: lastDeltaAt === null ? null : finishedAt - lastDeltaAt,
+    } } : {}),
   };
   if (accepted.outcome === 'success') return { ...base, outcome: 'success' };
   if (accepted.outcome === 'cancelled') return { ...base, outcome: 'cancelled', reason: 'caller' };

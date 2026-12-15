@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add opt-in `--timing` and library `timing: true` to report nonempty text delta count, longest gap between deltas and silence before the accepted outcome. Default results stay unchanged. [#12](https://github.com/dannymitchelldev/streamcheck/issues/12)
+- Add the offline `demo stalled` scenario. It preserves one text delta and exits 124 on the existing idle timeout. [#11](https://github.com/dannymitchelldev/streamcheck/issues/11)
+
 ## 0.3.0 — 2026-11-17
 
 - Add opt-in `--idle-timeout-ms` for CLI `run` and `demo` and `idleTimeoutMs` for both library entry points. The timer starts after the first nonempty text delta, resets on each subsequent one, and stays active while the stream drains. The overall deadline remains in force.

@@ -1,10 +1,76 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { runStreamCheck } from '../src/index.js';
 import { runWithTransport } from '../src/runner.js';
 import type { LiveOptions } from '../src/types.js';
 import { chunk, controlledResponse, fixedFetcher, sse } from './helpers.js';
 
 const valid: LiveOptions = { apiKey: 'synthetic-key-never-print', model: 'streamcheck/demo', prompt: 'offline test' };
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+describe('opt-in timing', () => {
+  it('measures only consecutive text deltas and separates the final drain from the longest gap', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const fixture = controlledResponse();
+    vi.stubGlobal('fetch', fixture.fetcher);
+    const pending = runStreamCheck({ ...valid, timing: true });
+    await fixture.requested;
+    await vi.advanceTimersByTimeAsync(100);
+    fixture.emit(chunk('Hello'));
+    await vi.advanceTimersByTimeAsync(20);
+    fixture.raw(': heartbeat\n\n');
+    fixture.emit(chunk(''));
+    fixture.emit(chunk('', null, { choices: [] }));
+    await vi.advanceTimersByTimeAsync(15);
+    fixture.emit(chunk(' '));
+    await vi.advanceTimersByTimeAsync(10);
+    fixture.emit(chunk('🌍'));
+    await vi.advanceTimersByTimeAsync(5);
+    fixture.emit(chunk('', 'stop'));
+    await vi.advanceTimersByTimeAsync(50);
+    fixture.raw('data: [DONE]\n\n');
+    fixture.end();
+    const result = await pending;
+    expect(result).toMatchObject({ outcome: 'success', text: 'Hello 🌍', firstTokenMs: 100, elapsedMs: 200 });
+    expect(result.timing).toStrictEqual({ textDeltaCount: 3, maxInterDeltaGapMs: 35, terminalSilenceMs: 55 });
+  });
+
+  it('distinguishes undefined intervals from two deltas observed at the same instant', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const empty = await runWithTransport({ ...valid, timing: true }, fixedFetcher(sse(chunk('', 'stop'), '[DONE]')));
+    expect(empty).toMatchObject({ outcome: 'success', firstTokenMs: null });
+    expect(empty.timing).toStrictEqual({ textDeltaCount: 0, maxInterDeltaGapMs: null, terminalSilenceMs: null });
+    const burst = await runWithTransport({ ...valid, timing: true }, fixedFetcher(sse(chunk('A'), chunk('B', 'stop'), '[DONE]')));
+    expect(burst.timing).toStrictEqual({ textDeltaCount: 2, maxInterDeltaGapMs: 0, terminalSilenceMs: 0 });
+  });
+
+  it('stops timing at synchronous cancellation even if the callback later throws', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    const caller = new AbortController();
+    const result = await runWithTransport({
+      ...valid, signal: caller.signal, timing: true,
+      onText() {
+        vi.advanceTimersByTime(7);
+        caller.abort();
+        vi.advanceTimersByTime(20);
+        throw new Error('Late failure');
+      },
+    }, fixedFetcher(sse(chunk('Kept', 'stop'), '[DONE]')));
+    expect(result).toMatchObject({ outcome: 'cancelled', text: 'Kept', finishReason: 'stop', elapsedMs: 7 });
+    expect(result.timing).toStrictEqual({ textDeltaCount: 1, maxInterDeltaGapMs: null, terminalSilenceMs: 7 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('omits timing entirely by default and when disabled', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    for (const options of [valid, { ...valid, timing: false }]) {
+      const result = await runWithTransport(options, fixedFetcher(sse(chunk('Done', 'stop'), '[DONE]')));
+      expect(result).toStrictEqual({
+        schemaVersion: 1, source: 'live', model: valid.model, outcome: 'success', text: 'Done',
+        partialOutput: false, firstTokenMs: 0, elapsedMs: 0, httpStatus: 200, finishReason: 'stop', warnings: [],
+      });
+    }
+  });
+});
 
 describe('result and stream boundaries', () => {
   it('preserves exact text, ignores accounting duplicates, and measures the first text delta', async () => {
@@ -199,7 +265,7 @@ describe('validation and cancellation lifecycle', () => {
   it.each([
     { apiKey: '' }, { model: ' ' }, { prompt: '' }, { timeoutMs: 0 }, { timeoutMs: -1 },
     { timeoutMs: 2_147_483_648 }, { timeoutMs: NaN }, { maxTokens: 0 }, { maxTokens: 1.5 },
-    { maxTokens: Infinity }, { onText: 'invalid' }, { signal: {} },
+    { maxTokens: Infinity }, { onText: 'invalid' }, { signal: {} }, { timing: 'false' },
   ])('returns an input diagnostic before sending invalid input %j', async invalid => {
     const fetcher = vi.fn();
     const result = await runWithTransport({ ...valid, ...invalid } as unknown as LiveOptions, fetcher);
@@ -212,6 +278,9 @@ describe('validation and cancellation lifecycle', () => {
     abort.abort('private reason');
     const fetcher = vi.fn();
     expect(await runWithTransport({ ...valid, apiKey: '', signal: abort.signal }, fetcher)).toMatchObject({ outcome: 'cancelled', reason: 'caller', partialOutput: false, firstTokenMs: null, httpStatus: null });
+    expect(await runWithTransport({ ...valid, apiKey: '', signal: abort.signal, timing: true }, fetcher)).toMatchObject({
+      outcome: 'cancelled', timing: { textDeltaCount: 0, maxInterDeltaGapMs: null, terminalSilenceMs: null },
+    });
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -256,9 +325,9 @@ describe('validation and cancellation lifecycle', () => {
   });
 
   it('resets the idle timeout only on text and preserves partial output while draining', async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     const fixture = controlledResponse();
-    const pending = runWithTransport({ ...valid, idleTimeoutMs: 50 }, fixture.fetcher);
+    const pending = runWithTransport({ ...valid, idleTimeoutMs: 50, timing: true }, fixture.fetcher);
     const request = await fixture.requested;
     fixture.emit(chunk('Keep '));
     await vi.advanceTimersByTimeAsync(40);
@@ -270,6 +339,7 @@ describe('validation and cancellation lifecycle', () => {
     expect(request.signal.aborted).toBe(true);
     expect(await pending).toMatchObject({
       outcome: 'interrupted', text: 'Keep me', partialOutput: true, finishReason: 'stop',
+      timing: { textDeltaCount: 2, maxInterDeltaGapMs: 40, terminalSilenceMs: 50 },
       error: { kind: 'timeout', phase: 'stream', message: 'Stream idle for 50 ms after receiving text' },
     });
     expect(fixture.cancellations).toBe(1);

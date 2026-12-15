@@ -63,13 +63,21 @@ const result = await runDemo({scenario:'interrupted'});
 assert.equal(result.outcome, 'interrupted');
 assert.equal(result.partialOutput, true);
 assert.equal(result.text, 'Webhooks send HTTP notifications when an event');
+assert.equal('timing' in result, false);
+const stalled = await runDemo({scenario:'stalled', timing:true});
+assert.equal(stalled.outcome, 'interrupted');
+assert.equal(stalled.error.kind, 'timeout');
+assert.equal(stalled.text, 'Webhooks send HTTP notifications');
+assert.equal(stalled.timing.textDeltaCount, 1);
+assert.equal(stalled.timing.maxInterDeltaGapMs, null);
+assert(Number.isFinite(stalled.timing.terminalSilenceMs));
 `);
   run(process.execPath, ['consumer.mjs'], temporary);
   writeFileSync(join(temporary, 'consumer.ts'), `
-import {runDemo, runStreamCheck, type RunResult, type LiveOptions, type TextMessage, type DemoScenario} from 'streamcheck';
+import {runDemo, runStreamCheck, type RunResult, type LiveOptions, type TextMessage, type DemoScenario, type StreamTiming} from 'streamcheck';
 const options: LiveOptions = {apiKey:'synthetic', model:'example/model', prompt:'example', onText(delta) { delta.toUpperCase(); }};
 const history: readonly [TextMessage, ...TextMessage[]] = [{role:'system', content:'Keep text'}, {role:'user', content:'Question'}, {role:'assistant', content:'Answer'}];
-const conversation: LiveOptions = {apiKey:'synthetic', model:'example/model', messages:history};
+const conversation: LiveOptions = {apiKey:'synthetic', model:'example/model', messages:history, timing:true};
 const next: Promise<RunResult> = runStreamCheck(conversation);
 // @ts-expect-error Both input forms must be rejected by the packed declarations.
 const both: LiveOptions = {apiKey:'synthetic', model:'example/model', prompt:'example', messages:history};
@@ -85,6 +93,12 @@ const tool: TextMessage = {role:'tool', content:'unsupported'};
 const multimodal: TextMessage = {role:'user', content:[{type:'text', text:'unsupported'}]};
 const live: Promise<RunResult> = runStreamCheck(options);
 const result: RunResult = await runDemo({scenario:'interrupted'});
+const timing: StreamTiming | undefined = (await runDemo({scenario:'stalled', timing:true})).timing;
+if(timing) {
+  const count: number = timing.textDeltaCount;
+  const gap: number | null = timing.maxInterDeltaGapMs;
+  const silence: number | null = timing.terminalSilenceMs;
+}
 const first: number | null = result.firstTokenMs;
 if(result.outcome === 'failed' || result.outcome === 'interrupted') { result.error.kind; }
 if(result.outcome === 'cancelled') { const reason: 'caller' = result.reason; }
