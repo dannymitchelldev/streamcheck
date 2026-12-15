@@ -1,6 +1,6 @@
 {
   "name": "streamcheck",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Diagnose OpenRouter streaming failures without losing partial output.",
   "private": true,
   "type": "module",

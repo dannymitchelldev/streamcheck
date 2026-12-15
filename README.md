@@ -17,10 +17,10 @@ The demo simulates a provider error after text arrives. StreamCheck reports the 
 
 ## Try it in five minutes
 
-Install [v0.3.0 from GitHub Releases](https://github.com/dannymitchelldev/streamcheck/releases/tag/v0.3.0) in a project directory with Node.js **22.12+** and npm.
+Install [v0.4.0 from GitHub Releases](https://github.com/dannymitchelldev/streamcheck/releases/tag/v0.4.0) in a project directory with Node.js **22.12+** and npm.
 
 ```sh
-npm install --ignore-scripts https://github.com/dannymitchelldev/streamcheck/releases/download/v0.3.0/streamcheck-0.3.0.tgz
+npm install --ignore-scripts https://github.com/dannymitchelldev/streamcheck/releases/download/v0.4.0/streamcheck-0.4.0.tgz
 ```
 
 The offline demo needs no API key or provider request. It exits **3** by design.
@@ -60,15 +60,15 @@ if (result.outcome === 'interrupted') {
 
 Use `runStreamCheck` for a live request with `apiKey`, `model`, and either `prompt` or a nonempty `messages` array. See the [conversation example](examples/conversation.ts) and [API contract](docs/design.md#public-interface) for options and validation.
 
-In v0.3.0, set `idleTimeoutMs` in the library or `--idle-timeout-ms` in the CLI to detect stalled text after the first delta. The overall deadline still applies. An idle timeout preserves received text and exits **124** in the CLI.
+Set `idleTimeoutMs` in the library or `--idle-timeout-ms` in the CLI to detect stalled text after the first delta. The overall deadline still applies. An idle timeout preserves received text and exits **124** in the CLI.
 
-## Inspect stream gaps (unreleased)
+## Inspect stream gaps
 
-These examples require a [build from source](#run-from-source). Both run offline without an API key.
+Compare a successful stream with one that stalls after the first text delta. Both demos run offline without an API key.
 
 ```sh
-node dist/bin.js demo success --timing
-node dist/bin.js demo stalled --timing --json
+npx --no-install streamcheck demo success --timing
+npx --no-install streamcheck demo stalled --timing --json
 ```
 
 `demo stalled` sends exactly `Webhooks send HTTP notifications` in one delta, then leaves the stream open without a finish reason or `[DONE]`. Its 500 ms idle timeout interrupts the stream before the 30 s overall deadline. Expect the exact partial text, `outcome: "interrupted"`, `error.kind: "timeout"`, and **exit 124**. You can override either deadline. Other demos and live requests still default to idle detection off.
@@ -76,7 +76,7 @@ node dist/bin.js demo stalled --timing --json
 Add `--timing` to `demo` or `run` for a summary on stderr. With `--json`, stdout contains one result with a `timing` object. The library equivalent is `timing: true` on `runDemo` or `runStreamCheck`. Omit the option to keep the existing output and result shape.
 
 ```typescript
-import { runDemo } from './dist/index.js';
+import { runDemo } from 'streamcheck';
 
 const result = await runDemo({ scenario: 'stalled', timing: true });
 console.log(result.timing);

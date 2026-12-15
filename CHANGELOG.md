@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-15
 
 - Add opt-in `--timing` and library `timing: true` to report nonempty text delta count, longest gap between deltas and silence before the accepted outcome. Default results stay unchanged. [#12](https://github.com/dannymitchelldev/streamcheck/issues/12)
 - Add the offline `demo stalled` scenario. It preserves one text delta and exits 124 on the existing idle timeout. [#11](https://github.com/dannymitchelldev/streamcheck/issues/11)
