@@ -26,11 +26,14 @@ it.each([
   ['auth-failure', 'failed', 1, false],
   ['rate-limit', 'failed', 1, false],
   ['interrupted', 'interrupted', 3, true],
+  ['stalled', 'interrupted', 124, true],
 ] as const)('JSON output and process exit agree for %s', async (scenario, outcome, code, partialOutput) => {
   const actual = await invoke(['demo', scenario, '--json']);
   expect(actual.code).toBe(code);
   expect(actual.err).toBe('');
-  expect(JSON.parse(actual.out)).toMatchObject({ schemaVersion: 1, source: 'demo', outcome, partialOutput });
+  const result = JSON.parse(actual.out);
+  expect(result).toMatchObject({ schemaVersion: 1, source: 'demo', outcome, partialOutput });
+  expect(result).not.toHaveProperty('timing');
   expect(actual.out).not.toMatch(/synthetic-key|Authorization|\u001b/);
 });
 
@@ -41,6 +44,39 @@ it('keeps human streamed text on stdout and its summary on stderr', async () => 
   expect(actual.err).toMatch(/Outcome:\s+Interrupted/);
   expect(actual.err).toMatch(/Partial output:\s+Preserved/);
   expect(actual.err).toMatch(/Failure:\s+Provider error during streaming/);
+  expect(actual.err).not.toMatch(/Text deltas|Max delta gap|Terminal silence/);
+});
+
+it('returns one timing JSON result and exit 124 for the stalled demo without credentials', async () => {
+  const actual = await invoke(['demo', 'stalled', '--timing', '--json'], { OPENROUTER_API_KEY: '' });
+  expect(actual.code).toBe(124);
+  expect(actual.err).toBe('');
+  expect(JSON.parse(actual.out)).toMatchObject({
+    schemaVersion: 1, source: 'demo', outcome: 'interrupted', text: 'Webhooks send HTTP notifications',
+    partialOutput: true, httpStatus: 200, finishReason: null,
+    error: { kind: 'timeout', phase: 'stream', message: 'Stream idle for 500 ms after receiving text' },
+    timing: { textDeltaCount: 1, maxInterDeltaGapMs: null, terminalSilenceMs: expect.any(Number) },
+  });
+});
+
+it('keeps human timing on stderr and the exact stalled text on stdout', async () => {
+  const actual = await invoke(['demo', 'stalled', '--timing', '--idle-timeout-ms', '25']);
+  expect(actual.code).toBe(124);
+  expect(actual.out).toBe('Webhooks send HTTP notifications');
+  expect(actual.err).toMatch(/Text deltas:\s+1/);
+  expect(actual.err).toMatch(/Max delta gap:\s+n\/a/);
+  expect(actual.err).toMatch(/Terminal silence:\s+\d/);
+  expect(actual.err).toMatch(/Failure:\s+Stream idle for 25 ms after receiving text/);
+});
+
+it('keeps timing JSON on run validation failures without a request', async () => {
+  const actual = await invoke(['run', '--model', 'offline/model', '--prompt', 'hello', '--timing', '--json'], { OPENROUTER_API_KEY: '' });
+  expect(actual.code).toBe(2);
+  expect(actual.err).toBe('');
+  expect(JSON.parse(actual.out)).toMatchObject({
+    source: 'live', outcome: 'failed', error: { kind: 'input' },
+    timing: { textDeltaCount: 0, maxInterDeltaGapMs: null, terminalSilenceMs: null },
+  });
 });
 
 it('keeps partial demo output and exits 124 on an idle timeout', async () => {
@@ -125,6 +161,8 @@ it.each([[], ['--help'], ['run', '--help']])('prints help without requiring cred
   expect(actual.code).toBe(0);
   expect(actual.out).toContain('streamcheck demo');
   expect(actual.out).toContain('--json');
+  expect(actual.out).toContain('--timing');
+  expect(actual.out).toContain('stalled');
   expect(actual.err).toBe('');
 });
 

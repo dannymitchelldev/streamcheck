@@ -1,4 +1,4 @@
-export type DemoScenario = 'success' | 'auth-failure' | 'rate-limit' | 'interrupted';
+export type DemoScenario = 'success' | 'auth-failure' | 'rate-limit' | 'interrupted' | 'stalled';
 export type WarningCode = 'token_limit' | 'content_filter';
 export type ErrorKind = 'input' | 'http' | 'provider' | 'network' | 'protocol' | 'timeout' | 'consumer' | 'internal';
 export type RunSource = 'live' | 'demo';
@@ -6,8 +6,10 @@ export type RunSource = 'live' | 'demo';
 export interface CommonOptions {
   /** Overall deadline, including draining. Positive integer milliseconds; default 30,000. */
   timeoutMs?: number;
-  /** Maximum gap after a nonempty text delta, including draining. Disabled by default. */
+  /** Maximum gap after a nonempty text delta, including draining. Only the stalled demo defaults to 500 ms. */
   idleTimeoutMs?: number;
+  /** Include client-observed text delta timing in the result. Disabled by default. */
+  timing?: boolean;
   signal?: AbortSignal;
   /** Synchronous only. The delta is accumulated before this callback runs. */
   onText?: (delta: string) => void;
@@ -43,6 +45,15 @@ export interface Diagnostic {
   readonly code?: number;
 }
 
+export interface StreamTiming {
+  /** Count of nonempty text deltas, including whitespace. */
+  readonly textDeltaCount: number;
+  /** Longest interval between consecutive text deltas. Null with fewer than two. */
+  readonly maxInterDeltaGapMs: number | null;
+  /** Last text delta to the accepted outcome, excluding cleanup. Null without text. */
+  readonly terminalSilenceMs: number | null;
+}
+
 export interface ResultBase {
   readonly schemaVersion: 1;
   /** Null for an invalid invocation whose mode is not known. */
@@ -54,6 +65,8 @@ export interface ResultBase {
   /** Time to first nonempty text delta, not a tokenizer measurement. */
   readonly firstTokenMs: number | null;
   readonly elapsedMs: number;
+  /** Present only when timing was enabled. */
+  readonly timing?: StreamTiming;
   /** Observed response status only; never inferred from a successful SDK call. */
   readonly httpStatus: number | null;
   /** First observed finish reason. It remains provisional until SDK iteration ends. */

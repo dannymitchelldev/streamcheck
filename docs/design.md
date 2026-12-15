@@ -1,4 +1,4 @@
-# StreamCheck v0.2 contract
+# StreamCheck contract
 
 One ESM TypeScript package, one text-stream operation through the official OpenRouter SDK, and one CLI. Offline demos exercise that SDK with synthetic HTTP/SSE responses. No retries or persistence.
 
@@ -17,6 +17,16 @@ Only completion choice index zero is supported. An unexpected index or duplicate
 `partialOutput` means nonempty received text exists and normal completion was not accepted. It is false for successful length/content_filter results; warnings describe their limitation. Text is appended before calling synchronous onText, including the delta whose callback throws. Async callbacks/rejections are outside the contract.
 
 First accepted terminal outcome wins. Timeout and caller cancellation record their origin before aborting transport. A pre-aborted caller signal returns cancellation before a request. Success is accepted only at SDK iterator exhaustion with both a normal finish and a complete [DONE], so an earlier observable error or timeout while draining wins. Framing checks at exhaustion do not override accepted provider, network, consumer, timeout, or cancellation outcomes. First-token latency is time to first nonempty text delta, not a tokenizer measurement.
+
+### Optional timing and stalled demo
+
+Both operations accept `timing: true` (CLI `--timing`). Only opted-in results include `timing: StreamTiming`. The default schema version, first-token and elapsed times, deadline behavior and exit codes are unchanged.
+
+The runner samples the monotonic clock when it accepts nonempty text from choice zero, before calling `onText`. It keeps a count, the last timestamp and the largest interval, with no additional text or event history. The first observation also supplies `firstTokenMs`. The initial wait and final silence are excluded from `maxInterDeltaGapMs`. Zero is a measured interval, including when two observations share a clock reading. Fewer than two deltas give a null maximum.
+
+`terminalSilenceMs` ends at the same accepted outcome as `elapsedMs`. It includes draining after a provisional finish and excludes subsequent cleanup. A run without text, including setup failure or pre-aborted cancellation, reports `textDeltaCount: 0` and both intervals as `null`. Timing alone never starts an idle timer.
+
+The `stalled` demo delivers one text event and waits for cancellation without closing the response or sending `[DONE]`. Only this scenario supplies a default `idleTimeoutMs` of 500 ms. Explicit idle and overall deadlines retain their normal precedence.
 
 ## SDK boundary
 

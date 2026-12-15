@@ -62,6 +62,34 @@ Use `runStreamCheck` for a live request with `apiKey`, `model`, and either `prom
 
 In v0.3.0, set `idleTimeoutMs` in the library or `--idle-timeout-ms` in the CLI to detect stalled text after the first delta. The overall deadline still applies. An idle timeout preserves received text and exits **124** in the CLI.
 
+## Inspect stream gaps (unreleased)
+
+These examples require a [build from source](#run-from-source). Both run offline without an API key.
+
+```sh
+node dist/bin.js demo success --timing
+node dist/bin.js demo stalled --timing --json
+```
+
+`demo stalled` sends exactly `Webhooks send HTTP notifications` in one delta, then leaves the stream open without a finish reason or `[DONE]`. Its 500 ms idle timeout interrupts the stream before the 30 s overall deadline. Expect the exact partial text, `outcome: "interrupted"`, `error.kind: "timeout"`, and **exit 124**. You can override either deadline. Other demos and live requests still default to idle detection off.
+
+Add `--timing` to `demo` or `run` for a summary on stderr. With `--json`, stdout contains one result with a `timing` object. The library equivalent is `timing: true` on `runDemo` or `runStreamCheck`. Omit the option to keep the existing output and result shape.
+
+```typescript
+import { runDemo } from './dist/index.js';
+
+const result = await runDemo({ scenario: 'stalled', timing: true });
+console.log(result.timing);
+```
+
+| Field | What it measures | Stalled demo |
+| --- | --- | --- |
+| `textDeltaCount` | Nonempty text deltas, including whitespace | `1` |
+| `maxInterDeltaGapMs` | Longest gap between consecutive text deltas, or `null` with fewer than two | `null` |
+| `terminalSilenceMs` | Time from the last text delta to the accepted outcome, or `null` without text | About 500 ms |
+
+These are client observations. A delta can contain multiple tokens. Heartbeats, empty deltas and accounting frames do not count or reset the gap. Buffering, scheduling and synchronous callbacks can affect the measurements, so a long gap alone cannot identify its cause.
+
 ## Results and completion
 
 | Outcome | Meaning | Default CLI exit |
